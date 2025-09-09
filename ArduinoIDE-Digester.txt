@@ -1,0 +1,286 @@
+#define BLYNK_TEMPLATE_ID "TMPL6PPkwObMC"
+#define BLYNK_TEMPLATE_NAME "Digester"
+#define BLYNK_AUTH_TOKEN "t8IRMWBjnQhKfExq6H8Ydt1K_kttkULs"
+
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <WiFi.h>
+#include <BlynkSimpleEsp32.h>
+#include <RTClib.h>
+#include "max6675.h"
+#include <AverageValue.h>
+#include <ESP32Servo.h>
+#include <math.h>
+
+// ----------- WIFI -----------
+char ssid[] = "realme C15";
+char pass[] = "riasalsa";
+
+// ----------- PIN SETUP -----------
+#define SERVO_PIN 26
+#define MOTOR_IN1 27
+#define MOTOR_IN2 32
+const int MQ135_PIN = 35;
+const int MQ4_PIN = 34;
+const int MPX_PIN = 36;
+const int thermoSO = 19;
+const int thermoCS = 5;
+const int thermoSCK = 18;
+
+// ----------- KONFIGURASI SERVO TD-8120MG -----------
+const int POSISI_TUTUP = 0;     // Posisi tertutup penuh
+const int POSISI_BUKA = 200;     // Posisi terbuka untuk tekanan tinggi
+const int SERVO_DELAY = 15;     // Delay untuk gerakan halus (ms)
+const int SERVO_MIN_PULSE = 500;  // Pulse minimum untuk TD-8120MG
+const int SERVO_MAX_PULSE = 2500; // Pulse maksimum untuk TD-8120MG
+
+// ----------- OBJEK -----------
+LiquidCrystal_I2C lcd(0x27, 20, 4);
+RTC_DS3231 rtc;
+MAX6675 thermocouple(thermoSCK, thermoCS, thermoSO);
+BlynkTimer timer;
+AverageValue<float> avgCO2(10);
+AverageValue<float> avgCH4(10);
+Servo servo;
+
+// ----------- VARIABEL GLOBAL -----------
+float suhu = 0, tekanan = 0, co2 = 0, ch4 = 0;
+bool servoManual = false;
+bool motorManual = false;
+
+// Variabel status untuk mencegah spam notifikasi
+bool notifSuhuTinggiTerkirim = false;
+bool notifSuhuNormalTerkirim = false;
+bool notifTekananTinggiTerkirim = false;
+bool notifTekananRendahTerkirim = false;
+
+// --- PARAMETER SENSOR ---
+const float ADC_RESOLUTION = 4095.0;
+const float R_LOAD_CO2 = 20000.0;
+float RO_CLEAN_AIR = 390000.0;
+const float CO2_CURVE_A = 110.7432567;
+const float CO2_CURVE_B = -2.856935538;
+
+// ----------- PARAMETER SENSOR MQ4 (CH4) -----------
+const float Rload_CH4 = 10000.0;
+float Ro_CH4 = 60000.0;
+const float a_CH4 = 1012.7;
+const float b_CH4 = -2.786;
+
+// ----------- PROTOTIPE FUNGSI -----------
+void bukaServoHalus();
+void tutupServoHalus();
+void bacaSensor();
+void kontrolAktuator();
+
+// ----------- BLYNK VIRTUAL PIN -----------
+BLYNK_WRITE(V5) { 
+  servoManual = param.asInt(); 
+  if (servoManual) {
+    bukaServoHalus();
+  } else {
+    tutupServoHalus();
+  }
+}
+
+BLYNK_WRITE(V6) { 
+  motorManual = param.asInt(); 
+  if (motorManual) {
+    digitalWrite(MOTOR_IN1, HIGH);
+    digitalWrite(MOTOR_IN2, LOW);
+  } else {
+    digitalWrite(MOTOR_IN1, LOW);
+    digitalWrite(MOTOR_IN2, LOW);
+  }
+}
+
+// ----------- FUNGSI SERVO HALUS -----------
+void bukaServoHalus() {
+  int posisiSekarang = servo.read();
+  Serial.println("Membuka katup digester...");
+  
+  for (int pos = posisiSekarang; pos <= POSISI_BUKA; pos += 1) {
+    servo.write(pos);
+    delay(SERVO_DELAY);
+  }
+  Serial.println("Katup terbuka (90°)");
+}
+
+void tutupServoHalus() {
+  int posisiSekarang = servo.read();
+  Serial.println("Menutup katup digester...");
+  
+  for (int pos = posisiSekarang; pos >= POSISI_TUTUP; pos -= 1) {
+    servo.write(pos);
+    delay(SERVO_DELAY);
+  }
+  Serial.println("Katup tertutup (0°)");
+}
+
+// ----------- FUNGSI BACA SENSOR -----------
+void bacaSensor() {
+    DateTime now = rtc.now();
+    char waktu[21];
+    sprintf(waktu, "%02d/%02d/%04d %02d:%02d:%02d", now.day(), now.month(), now.year(), now.hour(), now.minute(), now.second());
+    Blynk.virtualWrite(V4, waktu);
+
+    suhu = thermocouple.readCelsius();
+    if (isnan(suhu)) suhu = 0;
+    Blynk.virtualWrite(V0, suhu);
+
+    long total = 0;
+    for (int i = 0; i < 500; i++) total += analogRead(MPX_PIN);
+    float rata = total / 500.0;
+    float tegangan = (rata / 4095.0) * 3.3;
+    tekanan = (tegangan - 0.2) / 0.00369;
+    if (tekanan < 0) tekanan = 0;
+    Blynk.virtualWrite(V3, tekanan);
+
+    float adc_CO2 = analogRead(MQ135_PIN);
+    if (adc_CO2 < 100) { co2 = 0; } else {
+        float rs_CO2 = ((ADC_RESOLUTION * R_LOAD_CO2) / adc_CO2) - R_LOAD_CO2;
+        if (rs_CO2 <= 0) { co2 = 0; } else {
+            co2 = CO2_CURVE_A * pow(rs_CO2 / RO_CLEAN_AIR, CO2_CURVE_B);
+        }
+    }
+    if (isnan(co2) || isinf(co2) || co2 < 0) co2 = 0;
+    avgCO2.push(co2);
+    Blynk.virtualWrite(V1, avgCO2.average());
+
+    float adcMQ4 = analogRead(MQ4_PIN);
+    if (adcMQ4 < 100) { ch4 = 0; } else {
+        float RS = ((ADC_RESOLUTION * Rload_CH4) / adcMQ4) - Rload_CH4;
+        if(RS <= 0) { ch4 = 0; } else {
+           ch4 = a_CH4 * pow(RS / Ro_CH4, b_CH4);
+        }
+    }
+    if (isnan(ch4) || isinf(ch4) || ch4 < 0) ch4 = 0;
+    avgCH4.push(ch4);
+    Blynk.virtualWrite(V2, avgCH4.average());
+    
+    lcd.setCursor(0, 0); lcd.print("                    ");
+    lcd.setCursor(0, 1); lcd.print("                    ");
+    lcd.setCursor(0, 2); lcd.print("                    ");
+    lcd.setCursor(0, 3); lcd.print("                    ");
+
+    lcd.setCursor(0, 0); lcd.print(waktu);
+    lcd.setCursor(0, 1); lcd.print("Suhu   : "); lcd.print(suhu, 1); lcd.print(" C");
+    lcd.setCursor(0, 2); lcd.print("Tekanan: "); lcd.print(tekanan, 1); lcd.print(" kPa");
+    lcd.setCursor(0, 3); lcd.print("CO2:"); lcd.print((int)avgCO2.average()); lcd.print(" CH4:"); lcd.print((int)avgCH4.average());
+
+    Serial.println("--- Data Biogas ---");
+    Serial.println(waktu);
+    Serial.print("Suhu    : "); Serial.println(suhu, 1);
+    Serial.print("Tekanan : "); Serial.println(tekanan, 1);
+    Serial.print("CO2     : "); Serial.print(avgCO2.average()); Serial.println(" ppm");
+    Serial.print("CH4     : "); Serial.print(avgCH4.average()); Serial.println(" ppm");
+    Serial.println("=====================");
+}
+
+// ----------- FUNGSI KONTROL AKTUATOR -----------
+void kontrolAktuator() {
+  // Kontrol Motor berdasarkan suhu
+  if (motorManual || suhu > 35) {
+    digitalWrite(MOTOR_IN1, HIGH);
+    digitalWrite(MOTOR_IN2, LOW);
+    if (!notifSuhuTinggiTerkirim) {
+      Blynk.logEvent("suhu_tinggi", "Suhu > 35C, Motor dinyalakan");
+      notifSuhuTinggiTerkirim = true;
+      notifSuhuNormalTerkirim = false;
+    }
+  } else if (!motorManual && suhu < 32) {
+    digitalWrite(MOTOR_IN1, LOW);
+    digitalWrite(MOTOR_IN2, LOW);
+    if (!notifSuhuNormalTerkirim) {
+      Blynk.logEvent("suhu_normal", "Suhu < 32C, Motor dimatikan");
+      notifSuhuNormalTerkirim = true;
+      notifSuhuTinggiTerkirim = false;
+    }
+  }
+
+  // Kontrol Servo berdasarkan tekanan
+  if (servoManual || tekanan > 145) {
+    if (servo.read() != POSISI_BUKA) {
+      bukaServoHalus();
+      if (!notifTekananTinggiTerkirim) {
+        Blynk.logEvent("tekanan_tinggi", "Tekanan > 145 kPa, Servo dibuka");
+        notifTekananTinggiTerkirim = true;
+        notifTekananRendahTerkirim = false;
+      }
+    }
+  } else if (!servoManual && tekanan < 120) {
+    if (servo.read() != POSISI_TUTUP) {
+      tutupServoHalus();
+      if (!notifTekananRendahTerkirim) {
+        Blynk.logEvent("tekanan_rendah", "Tekanan < 120 kPa, Servo ditutup");
+        notifTekananRendahTerkirim = true;
+        notifTekananTinggiTerkirim = false;
+      }
+    }
+  }
+}
+
+// ----------- SETUP -----------
+void setup() {
+  Serial.begin(115200);
+  
+  // Inisialisasi Motor
+  pinMode(MOTOR_IN1, OUTPUT);
+  pinMode(MOTOR_IN2, OUTPUT);
+  digitalWrite(MOTOR_IN1, LOW);
+  digitalWrite(MOTOR_IN2, LOW);
+
+  // Inisialisasi LCD
+  lcd.init();
+  lcd.backlight();
+  lcd.clear();
+  lcd.print("Digester Monitor");
+  lcd.setCursor(0,1);
+  lcd.print("Memulai...");
+  delay(2000);
+
+  // Inisialisasi Servo 
+  ESP32PWM::allocateTimer(0);
+  servo.setPeriodHertz(50);    // Frekuensi PWM standar servo
+  servo.attach(SERVO_PIN, SERVO_MIN_PULSE, SERVO_MAX_PULSE);
+  tutupServoHalus();  // Set posisi awal tertutup
+
+  // Inisialisasi Sensor
+  pinMode(MPX_PIN, INPUT);
+  pinMode(MQ135_PIN, INPUT);
+  pinMode(MQ4_PIN, INPUT);
+
+  // Inisialisasi RTC
+  if (!rtc.begin()) {
+    Serial.println("RTC tidak ditemukan!");
+    while (1);
+  }
+  
+  if (rtc.lostPower()) {
+    Serial.println("RTC kehilangan daya, waktu diatur ulang.");
+    rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
+  }
+
+  // Koneksi Blynk
+  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);
+
+  // Pemanasan Sensor
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Pemanasan Sensor");
+  lcd.setCursor(0, 1);
+  lcd.print("Mohon Tunggu...");
+  delay(6000);
+
+  // Setup Timer
+  timer.setInterval(10000L, bacaSensor);
+  timer.setInterval(1000L, kontrolAktuator);
+}
+
+// ----------- LOOP UTAMA -----------
+void loop() {
+  if (Blynk.connected()) {
+    Blynk.run();
+  }
+  timer.run();
+}

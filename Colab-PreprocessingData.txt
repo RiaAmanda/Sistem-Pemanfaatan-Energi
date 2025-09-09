@@ -1,0 +1,53 @@
+import pandas as pd
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+
+# --- 1. MEMBUAT DATAFRAME DARI SAMPEL DATA REPRESENTATIF ---
+# Data ini diambil dari tabel yang telah kita buat sebelumnya
+data = {
+    'Hari Ke-': [5, 10, 15, 20, 25, 30],
+    'Suhu (°C)': [28.1, 29.7, 30.1, 31.8, 33.4, 34.3],
+    'Tekanan (kPa)': [93.3, 97.0, 98.3, 103.9, 112.0, 114.2],
+    'CO2 (ppm)': [12513, 22560, 25132, 37078, 48965, 55604],
+    'CH4 (ppm)': [5500, 17500, 21700, 39700, 65500, 72700],
+    'Klasifikasi Biogas': ['Poor', 'Poor', 'Moderate', 'Moderate', 'Good', 'Good']
+}
+df = pd.DataFrame(data)
+
+print("--- DATA AWAL (SEBELUM TRANSFORMASI) ---")
+print(df)
+print("\n" + "="*60 + "\n")
+
+
+# --- 2. PROSES TRANSFORMASI DATA (LABEL ENCODING) ---
+print("--- LANGKAH 1: TRANSFORMASI LABEL KELAS ---")
+le = LabelEncoder()
+
+# Membuat kolom baru untuk hasil encode agar bisa dibandingkan
+df['Klasifikasi_Encoded'] = le.fit_transform(df['Klasifikasi Biogas'])
+
+print("Hasil setelah Label Encoding (kolom target menjadi angka):")
+print(df[['Klasifikasi Biogas', 'Klasifikasi_Encoded']])
+
+# Menampilkan pemetaan kelas ke angka
+print("\nPemetaan Kelas:", dict(zip(le.classes_, le.transform(le.classes_))))
+print("\n" + "="*60 + "\n")
+
+
+# --- 3. PROSES NORMALISASI DATA (STANDARDSCALER) ---
+print("--- LANGKAH 2: NORMALISASI FITUR ---")
+# Pilih hanya kolom numerik (fitur) untuk dinormalisasi
+features = ['Suhu (°C)', 'Tekanan (kPa)', 'CO2 (ppm)', 'CH4 (ppm)']
+X = df[features]
+
+print("Data Fitur SEBELUM Normalisasi:")
+print(X)
+
+# Membuat dan menerapkan StandardScaler
+scaler = StandardScaler()
+X_scaled = scaler.fit_transform(X)
+
+# Mengubah hasil normalisasi kembali ke DataFrame agar mudah dibaca
+df_scaled = pd.DataFrame(X_scaled, columns=features)
+
+print("\nData Fitur SETELAH Normalisasi:")
+print(df_scaled)

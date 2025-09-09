@@ -1,0 +1,104 @@
+# 1. Impor pustaka
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import LabelEncoder
+from sklearn.naive_bayes import GaussianNB
+from sklearn.metrics import confusion_matrix, classification_report, ConfusionMatrixDisplay
+import matplotlib.pyplot as plt
+
+# 2. Masukkan data (24 baris)
+data = {
+    "Temperature (°C)": [28.1, 28.3, 28.5, 28.6, 28.4, 28.7, 28.8, 28.9, 28.7, 29.0, 29.1, 29.3, 29.2, 29.4, 29.5, 29.6, 29.4, 29.7, 29.8, 29.9, 29.7, 30.0, 30.1, 30.2,
+        29.8, 29.9, 30.1, 30.3, 30.2, 30.4, 30.5, 30.6, 30.4, 30.7, 30.8, 30.9, 30.7, 31.0, 31.1, 31.2, 31.0, 30.8, 30.9, 31.1, 31.3, 31.2, 31.4, 31.5, 31.6, 31.4,
+        31.7, 31.8, 31.9, 31.7, 31.5, 31.6, 31.8, 31.9, 31.8, 32.0, 32.1, 32.2, 32.0, 31.8, 31.9, 32.1, 32.3, 32.2, 32.4, 32.5, 32.6, 32.4, 32.2, 32.3, 32.5, 32.7, 32.6, 32.8, 32.9,
+        33.0, 32.8, 32.6, 32.7, 32.9, 33.1, 33.0, 33.2, 33.3, 33.4, 33.2, 33.0, 33.1, 33.3, 33.5, 33.4, 33.6, 33.7, 33.8, 33.6, 33.4, 33.5, 33.7, 33.9, 33.8, 34.0, 34.1, 34.2, 34.0,
+        33.8, 33.9, 34.1, 34.3, 34.2, 34.4, 34.5, 34.6, 34.4, 34.2, 34.3, 34.5],
+    "Pressure (kPa)": [93.3, 93.5, 93.6, 93.8, 94.0, 94.2, 94.4, 94.5, 94.7, 94.9, 95.1, 95.3, 95.5, 95.7, 95.8, 96.0, 96.2, 96.4, 96.6, 96.8, 97.0, 97.2, 97.3, 97.5,
+        97.9, 98.1, 98.3, 98.5, 98.7, 98.8, 99.0, 99.2, 99.4, 99.6, 99.8, 100.0, 100.2, 100.3, 100.5, 100.7, 100.9, 101.1, 101.3, 101.5, 101.7, 101.8, 102.0, 102.2, 102.4, 102.6,
+        102.8, 103.0, 103.1, 103.3, 103.5, 103.7, 103.9, 104.1, 104.3, 104.5, 104.7, 104.8, 105.0, 105.2, 105.4, 105.6, 105.8, 106.0, 106.1, 106.3, 106.5, 106.7, 106.9, 107.1, 107.3, 107.5, 107.6, 107.8, 108.0,
+        108.2, 108.4, 108.6, 108.8, 109.0, 109.1, 109.3, 109.5, 109.7, 109.9, 110.1, 110.3, 110.5, 110.6, 110.8, 111.0, 111.2, 111.4, 111.6, 111.8, 112.0, 112.1, 112.3, 112.5, 112.7, 112.9, 113.1, 113.3, 113.4,
+        113.6, 113.8, 114.0, 114.2, 114.4, 114.6, 114.7, 114.9, 115.1, 115.3, 115.5, 115.7],
+    "CO2 (ppm)": [12513, 14221, 13834, 15147, 14560, 16573, 15981, 17199, 16312, 18225,
+17643, 19551, 18868, 20174, 19382, 21290, 20513, 22421, 21734, 23147, 22560, 24573,
+23981, 25199, 22518, 23824, 25132, 26445, 25761, 27170, 26588, 27993, 27211, 29124,
+28540, 29953, 29272, 31180, 30594, 32001, 31315, 29526, 30836, 32147, 33458, 32770,
+34185, 33593, 35002, 34316, 36229, 35634, 37041, 36250, 34455, 35767, 37078, 38386,
+37699, 39113, 38520, 39931, 39145, 37353, 38666, 39979, 41287, 40599, 42013, 41421,
+42831, 42045, 40256, 41570, 42884, 44192, 43503, 44917, 44325, 45735, 44949, 43159,
+44473, 45787, 47095, 46406, 47820, 47228, 48638, 47852, 46062, 47376, 48690, 49998,
+49309, 50723, 50131, 51541, 50755, 48965, 50279, 51593, 52801, 52112, 53526, 52934,
+54344, 53558, 51768, 53082, 54396, 55604, 54915, 56329, 55737, 57147, 56361, 54571,
+55885, 55293],
+    "CH4 (ppm)": [5500, 6100, 6700, 7300, 7900, 8500, 9100, 9700, 10300, 10900,
+11500, 12100, 12700, 13300, 13900, 14500, 15100, 15700, 16300, 16900, 17500,
+18100, 18700, 19300, 20500, 21100, 21700, 22300, 22900, 23500, 24100, 24700,
+25300, 25900, 26500, 27100, 27700, 28300, 28900, 29500, 30100, 30700, 31300,
+31900, 32500, 33100, 33700, 34300, 34900, 35500, 36100, 36700, 37300, 37900,
+38500, 39100, 39700, 40300, 40900, 41500, 42100, 42700, 43300, 43900, 44500,
+45100, 45700, 46300, 46900, 47500, 48100, 48700, 49300, 49900, 50500, 51100,
+51700, 52300, 52900, 53500, 54100, 54700, 55300, 55900, 56500, 57100, 57700,
+58300, 58900, 59500, 60100, 60700, 61300, 61900, 62500, 63100, 63700, 64300,
+64900, 65500, 66100, 66700, 67300, 67900, 68500, 69100, 69700, 70300, 70900,
+71500, 72100, 72700, 73300, 73900, 74500, 75100, 75700, 76300, 76900, 77500],
+    "Klasifikasi Biogas": ["Poor"] * 24 + ["Moderate"] * 30 + ["Good"] * 66
+}
+df = pd.DataFrame(data)
+
+# 3. Siapkan fitur dan label
+X = df[["Temperature (°C)", "Pressure (kPa)", "CO2 (ppm)", "CH4 (ppm)"]]
+y = df["Klasifikasi Biogas"]
+
+# 4. Encode label
+le = LabelEncoder()
+y_encoded = le.fit_transform(y)
+
+# 5. Bagi data 80% training dan 20% testing
+X_train, X_test, y_train, y_test = train_test_split(X, y_encoded, test_size=0.2, random_state=42)
+
+# 6. Latih model GNB
+model = GaussianNB()
+model.fit(X_train, y_train)
+
+# 7. Prediksi
+y_pred = model.predict(X_test)
+
+# ### Tambahkan Kode Ini Setelah Langkah #7 ###
+
+# 7.1. Dapatkan Skor Probabilitas
+# Perintah ini akan memberikan probabilitas untuk setiap kelas
+skor_probabilitas = model.predict_proba(X_test)
+
+# 7.2. Tampilkan dan Pahami Hasilnya
+print("="*50)
+print("### Skor Probabilitas (5 Data Pertama) ###")
+print(skor_probabilitas[:5])
+print("\nPenjelasan:")
+print(f"Urutan kelas (kolom): {le.classes_}")
+print("Setiap baris adalah satu data uji, dan setiap kolom adalah probabilitas untuk kelas tersebut.")
+print("="*50 + "\n")
+
+# 7.3. Ambil Skor untuk Kelas Positif (misal: 'Good')
+# Untuk membuat kurva kinerja, kita butuh probabilitas dari satu kelas positif.
+# Kita cari tahu dulu indeks kelas 'Good'
+good_class_index = list(le.classes_).index('Good')
+
+# Ambil semua baris, tapi hanya kolom yang sesuai dengan kelas 'Good'
+skor_untuk_kelas_good = skor_probabilitas[:, good_class_index]
+
+print("### Skor Probabilitas Khusus untuk Kelas 'Good' (5 Data Pertama) ###")
+print(skor_untuk_kelas_good[:5])
+
+# 8. Confusion matrix dan tampilkan
+cm = confusion_matrix(y_test, y_pred)
+disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=le.classes_)
+
+# 9. Visualisasi matrix
+plt.figure(figsize=(6, 4))
+disp.plot(cmap="Blues", values_format="d")
+plt.title("Confusion Matrix - Gaussian Naive Bayes")
+plt.tight_layout()
+plt.show()
+
+# 10. Optional: Laporan klasifikasi
+print("\nClassification Report:")
+print(classification_report(y_test, y_pred, target_names=le.classes_))
